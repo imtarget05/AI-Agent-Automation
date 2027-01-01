@@ -1,5 +1,6 @@
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from unittest.mock import ANY, AsyncMock, patch
 
 from fastapi.testclient import TestClient
@@ -169,3 +170,41 @@ def test_approval_execution_claim_is_atomic_and_persists_after_restart(tmp_path)
     reloaded = ApprovalStore(path).get("approval-1")
     assert reloaded is not None
     assert reloaded.execution_status.value == "running"
+
+
+def test_execution_result_is_recorded_once_under_concurrency(tmp_path):
+    from services.approval_service.models import (
+        ApprovalRequest,
+        ApprovalStatus,
+        ExecutionStatus,
+    )
+    from services.approval_service.store import ApprovalStore
+
+    path = str(tmp_path / "approvals.json")
+    store = ApprovalStore(path)
+    store.add(
+        ApprovalRequest(
+            id="approval-1",
+            task_id="task-1",
+            agent="k8s",
+            action="restart_deployment",
+            status=ApprovalStatus.APPROVED,
+            execution_status=ExecutionStatus.RUNNING,
+        )
+    )
+
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        results = list(
+            executor.map(
+                lambda index: store.record_execution(
+                    "approval-1",
+                    ExecutionStatus.SUCCEEDED,
+                    {"attempt": index},
+                    None,
+                    datetime.utcnow(),
+                ),
+                range(8),
+            )
+        )
+
+    assert sum(result is not None for result in results) == 1

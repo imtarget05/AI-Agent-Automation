@@ -90,24 +90,24 @@ async def record_execution(
     error: Optional[str] = Body(None, embed=True),
 ):
     """Persist the callback result for an approved self-healing action."""
-    approval = store.get(approval_id)
+    approval = store.record_execution(
+        approval_id,
+        status,
+        result,
+        error,
+        datetime.utcnow(),
+    )
     if not approval:
-        raise HTTPException(status_code=404, detail="Approval not found")
-    if approval.status != ApprovalStatus.APPROVED:
+        current = store.get(approval_id)
+        if current is None:
+            raise HTTPException(status_code=404, detail="Approval not found")
+        if current.status != ApprovalStatus.APPROVED:
+            raise HTTPException(
+                status_code=409, detail="Action must be approved before execution"
+            )
         raise HTTPException(
-            status_code=409, detail="Action must be approved before execution"
+            status_code=409, detail="Execution result was already recorded"
         )
-    if approval.execution_status not in {
-        ExecutionStatus.PENDING,
-        ExecutionStatus.RUNNING,
-    }:
-        raise HTTPException(status_code=409, detail="Execution result was already recorded")
-
-    approval.execution_status = status
-    approval.execution_result = result
-    approval.execution_error = error
-    approval.executed_at = datetime.utcnow()
-    store.update(approval)
     return approval
 
 

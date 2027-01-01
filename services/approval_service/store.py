@@ -103,6 +103,29 @@ class ApprovalStore:
             self._save()
             return approval.model_copy(deep=True)
 
+    def record_execution(
+        self,
+        approval_id: str,
+        status: ExecutionStatus,
+        result: Optional[dict],
+        error: Optional[str],
+        executed_at: datetime,
+    ) -> Optional[ApprovalRequest]:
+        with self._lock:
+            approval = self.approvals.get(approval_id)
+            if (
+                approval is None
+                or approval.status.value != "approved"
+                or approval.execution_status.value not in {"pending", "running"}
+            ):
+                return None
+            approval.execution_status = status
+            approval.execution_result = result
+            approval.execution_error = error
+            approval.executed_at = executed_at
+            self._save()
+            return approval.model_copy(deep=True)
+
 
 _store = ApprovalStore()
 
