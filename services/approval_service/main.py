@@ -52,31 +52,33 @@ async def get_approval(approval_id: str):
 
 @app.post("/approvals/{approval_id}/approve")
 async def approve(approval_id: str, decided_by: str = Body(..., embed=True)):
-    approval = store.get(approval_id)
+    approval = store.decide(
+        approval_id,
+        ApprovalStatus.APPROVED,
+        decided_by,
+        datetime.utcnow(),
+    )
     if not approval:
-        raise HTTPException(status_code=404, detail="Approval not found")
-    if approval.status != ApprovalStatus.PENDING:
+        if store.get(approval_id) is None:
+            raise HTTPException(status_code=404, detail="Approval not found")
         raise HTTPException(status_code=409, detail="Approval was already decided")
 
-    approval.status = ApprovalStatus.APPROVED
-    approval.decided_at = datetime.utcnow()
-    approval.decided_by = decided_by
-    store.update(approval)
     return approval
 
 
 @app.post("/approvals/{approval_id}/reject")
 async def reject(approval_id: str, decided_by: str = Body(..., embed=True)):
-    approval = store.get(approval_id)
+    approval = store.decide(
+        approval_id,
+        ApprovalStatus.REJECTED,
+        decided_by,
+        datetime.utcnow(),
+    )
     if not approval:
-        raise HTTPException(status_code=404, detail="Approval not found")
-    if approval.status != ApprovalStatus.PENDING:
+        if store.get(approval_id) is None:
+            raise HTTPException(status_code=404, detail="Approval not found")
         raise HTTPException(status_code=409, detail="Approval was already decided")
 
-    approval.status = ApprovalStatus.REJECTED
-    approval.decided_at = datetime.utcnow()
-    approval.decided_by = decided_by
-    store.update(approval)
     return approval
 
 
@@ -112,16 +114,16 @@ async def record_execution(
 @app.post("/approvals/{approval_id}/execution/start", response_model=ApprovalRequest)
 async def claim_execution(approval_id: str):
     """Claim an approved action exactly once before a mutation is dispatched."""
-    approval = store.get(approval_id)
+    approval = store.claim_execution(approval_id)
     if not approval:
-        raise HTTPException(status_code=404, detail="Approval not found")
-    if approval.status != ApprovalStatus.APPROVED:
+        current = store.get(approval_id)
+        if current is None:
+            raise HTTPException(status_code=404, detail="Approval not found")
+        if current.status != ApprovalStatus.APPROVED:
+            raise HTTPException(
+                status_code=409, detail="Action must be approved before execution"
+            )
         raise HTTPException(
-            status_code=409, detail="Action must be approved before execution"
+            status_code=409, detail="Action execution was already claimed"
         )
-    if approval.execution_status != ExecutionStatus.PENDING:
-        raise HTTPException(status_code=409, detail="Action execution was already claimed")
-
-    approval.execution_status = ExecutionStatus.RUNNING
-    store.update(approval)
     return approval

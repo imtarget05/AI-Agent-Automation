@@ -1,4 +1,5 @@
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import ANY, AsyncMock, patch
 
 from fastapi.testclient import TestClient
@@ -143,3 +144,28 @@ def test_approved_mutation_can_only_be_claimed_once(tmp_path, monkeypatch):
 
     assert first_claim.status_code == 200
     assert second_claim.status_code == 409
+
+
+def test_approval_execution_claim_is_atomic_and_persists_after_restart(tmp_path):
+    from services.approval_service.models import ApprovalRequest, ApprovalStatus
+    from services.approval_service.store import ApprovalStore
+
+    path = str(tmp_path / "approvals.json")
+    store = ApprovalStore(path)
+    store.add(
+        ApprovalRequest(
+            id="approval-1",
+            task_id="task-1",
+            agent="k8s",
+            action="restart_deployment",
+            status=ApprovalStatus.APPROVED,
+        )
+    )
+
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        claims = list(executor.map(lambda _: store.claim_execution("approval-1"), range(8)))
+
+    assert sum(claim is not None for claim in claims) == 1
+    reloaded = ApprovalStore(path).get("approval-1")
+    assert reloaded is not None
+    assert reloaded.execution_status.value == "running"
