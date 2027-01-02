@@ -116,7 +116,7 @@ class ApprovalStore:
             if (
                 approval is None
                 or approval.status.value != "approved"
-                or approval.execution_status.value not in {"pending", "running"}
+                or approval.execution_status.value != "running"
             ):
                 return None
             approval.execution_status = status
