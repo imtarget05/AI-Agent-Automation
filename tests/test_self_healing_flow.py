@@ -89,7 +89,14 @@ def test_tool_service_executes_only_exact_approved_callback(monkeypatch):
             "parameters": parameters,
         }
     )
-    guardrails = FakeGuardrails()
+    guardrails = FakeGuardrails(
+        {
+            "verdict": "ALLOW",
+            "allowed": True,
+            "requires_approval": False,
+            "reason": "Approved callback passed final policy re-check",
+        }
+    )
     k8s = FakeK8sTool()
     monkeypatch.setattr(tools, "approval_client", approval_client)
     monkeypatch.setattr(tools, "guardrail_client", guardrails)
@@ -115,6 +122,53 @@ def test_tool_service_executes_only_exact_approved_callback(monkeypatch):
     ]
     assert guardrails.calls[0]["action"] == "restart_deployment"
     assert approval_client.claimed == ["approval-1"]
+
+
+def test_tool_service_does_not_execute_when_final_guardrail_still_requires_approval(
+    monkeypatch,
+):
+    from tools import main as tools
+
+    parameters = {"deployment": "payment-api", "namespace": "production"}
+    approval_client = FakeApprovalClient(
+        {
+            "id": "approval-1",
+            "status": "approved",
+            "action": "restart_deployment",
+            "parameters": parameters,
+        }
+    )
+    guardrails = FakeGuardrails(
+        {
+            "verdict": "REQUIRE_APPROVAL",
+            "allowed": False,
+            "requires_approval": True,
+            "reason": "Final policy re-check still requires approval",
+        }
+    )
+    k8s = FakeK8sTool()
+    monkeypatch.setattr(tools, "approval_client", approval_client)
+    monkeypatch.setattr(tools, "guardrail_client", guardrails)
+    monkeypatch.setattr(tools, "k8s_tool", k8s)
+
+    try:
+        asyncio.run(
+            tools.execute_k8s_write_action(
+                tools.K8sWriteActionRequest(
+                    approval_id="approval-1",
+                    action="restart_deployment",
+                    parameters=parameters,
+                )
+            )
+        )
+    except tools.HTTPException as exc:
+        assert exc.status_code == 409
+    else:
+        raise AssertionError("Mutation executed while final guardrail required approval")
+
+    assert k8s.calls == []
+    assert approval_client.claimed == []
+    assert guardrails.calls[0]["approval_id"] == "approval-1"
 
 
 def test_gateway_creates_durable_self_healing_approval(monkeypatch):

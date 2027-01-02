@@ -176,7 +176,13 @@ async def execute_k8s_write_action(request: K8sWriteActionRequest):
             tool_name="k8s",
             action=request.action,
             parameters=request.parameters,
+            approval_id=request.approval_id,
         )
+        if verdict.get("requires_approval") and not verdict.get("allowed"):
+            raise HTTPException(
+                status_code=409,
+                detail=verdict.get("reason", "Operator approval is required"),
+            )
         if verdict.get("verdict") == "BLOCK":
             raise HTTPException(
                 status_code=403,
